@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/MaikoTan/randamu/internal/metadata"
+	"github.com/MaikoTan/randamu/internal/wallpaper"
 	"github.com/MaikoTan/randamu/internal/webp"
 )
 
@@ -76,7 +77,7 @@ type Options struct {
 	// AllowedHosts 为多个允许的下载主机；非空时优先于 AllowedHost。
 	AllowedHosts []string
 	HTTPClient   *http.Client
-	Logger      *slog.Logger
+	Logger       *slog.Logger
 	// Analyze, when non-nil, inspects a fully downloaded image; returning
 	// an error deletes the file and reports the download as Rejected.
 	Analyze func(path string) error
@@ -87,21 +88,25 @@ type Options struct {
 	WebPQuality int
 	// EmbedMetadata 为 true 时把下载来源信息内嵌进图片文件。
 	EmbedMetadata bool
+	// Wallpaper 非 nil 时，下载完成的新图若是竖向的，会被原地转成横向
+	// 壁纸（见 wallpaper 包）。横向图与动图不受影响。
+	Wallpaper *wallpaper.Options
 }
 
 // Downloader downloads images into a local directory concurrently.
 type Downloader struct {
-	dir         string
-	maxRetries  int
-	userAgent   string
-	referer     string
+	dir          string
+	maxRetries   int
+	userAgent    string
+	referer      string
 	allowedHosts []string
-	http        *http.Client
-	log         *slog.Logger
-	analyze     func(path string) error
-	convertWebP bool
-	webpQuality int
-	embedMeta   bool
+	http         *http.Client
+	log          *slog.Logger
+	analyze      func(path string) error
+	convertWebP  bool
+	webpQuality  int
+	embedMeta    bool
+	wallpaper    *wallpaper.Options
 
 	mu      sync.Mutex
 	claimed map[string]struct{}
@@ -119,18 +124,19 @@ func New(opts Options) *Downloader {
 		opts.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
 	return &Downloader{
-		dir:         opts.Dir,
-		maxRetries:  opts.MaxRetries,
-		userAgent:   opts.UserAgent,
-		referer:     opts.Referer,
+		dir:          opts.Dir,
+		maxRetries:   opts.MaxRetries,
+		userAgent:    opts.UserAgent,
+		referer:      opts.Referer,
 		allowedHosts: buildAllowedHosts(opts),
-		http:        opts.HTTPClient,
-		log:         opts.Logger,
-		claimed:     make(map[string]struct{}),
-		analyze:     opts.Analyze,
-		convertWebP: opts.ConvertWebP,
-		webpQuality: opts.WebPQuality,
-		embedMeta:   opts.EmbedMetadata,
+		http:         opts.HTTPClient,
+		log:          opts.Logger,
+		claimed:      make(map[string]struct{}),
+		analyze:      opts.Analyze,
+		convertWebP:  opts.ConvertWebP,
+		webpQuality:  opts.WebPQuality,
+		embedMeta:    opts.EmbedMetadata,
+		wallpaper:    opts.Wallpaper,
 	}
 }
 
@@ -281,6 +287,12 @@ func (d *Downloader) Download(ctx context.Context, job Job) (Status, error) {
 					return Skipped, nil
 				}
 				return Failed, fmt.Errorf("rename %s: %w", final, err)
+			}
+			// 竖图转壁纸是尽力而为的：失败时保留未处理的原图。
+			if d.wallpaper != nil {
+				if _, err := wallpaper.Transform(final, *d.wallpaper); err != nil {
+					d.log.Warn("wallpaper transform failed; keeping original", "file", final, "error", err)
+				}
 			}
 			return Downloaded, nil
 		}

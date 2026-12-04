@@ -24,6 +24,7 @@ This replaces the old Python/FastAPI random-wallpaper service.
 - Filters for ugoira, AI-generated works, R18/R18G, blacklisted tags and page count
 - Content analysis rejects non-illustration images: QR-code posters, mosaic-censored works and fully blurred paid-site teasers
 - Multi-page variations are merged into looping animated PNGs (APNG), one per variation set
+- Optional wallpaper transform: portrait images are converted in place to landscape wallpapers, cropping very tall ones around the detected face and filling the sides with a blurred copy, so desktop slideshows show the whole subject instead of black bars
 
 ## Requirements
 
@@ -122,6 +123,10 @@ and the file overrides built-in defaults:
   "max_age_days": 0,
   "webp": true,
   "webp_quality": 85,
+  "wallpaper_portrait": false,
+  "wallpaper_width": 1920,
+  "wallpaper_height": 1080,
+  "wallpaper_portrait_aspect": 0.8,
   "blacklist_tags": ["comic", "lecture", "how-to-draw", "MMD", "3D", "3D custom girl"],
   "sources": [
     { "type": "bookmarks", "restrict": "public", "limit": 100 },
@@ -233,6 +238,25 @@ A merged APNG is detected on later runs and skipped, so its pages are never
 downloaded again. APNG stores every frame at full resolution, so the merged
 file is roughly the size of all its pages together. WebP pages cannot be
 decoded by the Go standard library and are never merged.
+
+### Wallpaper transform
+
+With `wallpaper_portrait` enabled, a newly downloaded portrait image is
+converted **in place** to a landscape wallpaper of `wallpaper_width` x
+`wallpaper_height` (1920x1080 by default):
+
+- images whose width is at least `wallpaper_portrait_aspect` (0.8 by default)
+  times their height keep the whole picture, scaled to fit the target height,
+  with the sides filled by a blurred, darkened copy of the image;
+- taller images are first cropped to a 4:3 band positioned on the detected
+  face (the detector is a bundled anime LBP cascade, so no runtime
+  dependency), falling back to a crop from the top when no face is found;
+- landscape images, GIF/APNG animations and already-landscape files are left
+  untouched. The source format and the embedded metadata are preserved.
+
+The transform is best-effort: a failure keeps the original file. It is
+disabled while variation merging is active, because merging needs the original
+page dimensions.
 
 ### Retention
 

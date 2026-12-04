@@ -50,3 +50,10 @@ above.
 The English OCR model `tesseract/tessdata/eng.traineddata` comes from the
 main `tessdata` repository (Apache-2.0):
 https://github.com/tesseract-ocr/tessdata
+
+## internal/face/lbpcascade_animeface.xml
+
+The anime face detector embedded for wallpaper cropping is the LBP cascade
+`lbpcascade_animeface` by nagadomi, distributed under the MIT License
+(copyright (C) 2011). The license text is reproduced in the file header;
+upstream: https://github.com/nagadomi/lbpcascade_animeface

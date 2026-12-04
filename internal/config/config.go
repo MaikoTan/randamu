@@ -80,10 +80,19 @@ type Config struct {
 	// GIF（可能是动图）与已是 WebP 的文件保持原样。
 	WebP bool `json:"webp"`
 	// WebPQuality 是转码质量（1-100，默认 85）。
-	WebPQuality          int      `json:"webp_quality"`
-	BlacklistTags        []string `json:"blacklist_tags"`
-	APIRequestsPerSecond float64  `json:"api_requests_per_second"`
-	Sources              []Source `json:"sources"`
+	WebPQuality int `json:"webp_quality"`
+	// WallpaperPortrait 为 true 时，把下载的竖向图片原地转成横向壁纸：
+	// 宽高比低于 WallpaperPortraitAspect 的图先按人脸位置裁出 4:3 条带，
+	// 其余竖向图整图缩放到 WallpaperWidth x WallpaperHeight，
+	// 两侧用原图放大模糊压暗后填充，避免桌面幻灯片出现黑边或只露中心。
+	// 已是横向的图（含 APNG/GIF 动图）不受影响。
+	WallpaperPortrait       bool     `json:"wallpaper_portrait"`
+	WallpaperWidth          int      `json:"wallpaper_width"`
+	WallpaperHeight         int      `json:"wallpaper_height"`
+	WallpaperPortraitAspect float64  `json:"wallpaper_portrait_aspect"`
+	BlacklistTags           []string `json:"blacklist_tags"`
+	APIRequestsPerSecond    float64  `json:"api_requests_per_second"`
+	Sources                 []Source `json:"sources"`
 }
 
 // Default returns the built-in default configuration.
@@ -108,6 +117,9 @@ func Default() *Config {
 		VariationCharacterMatch: true,
 		WebP:                    true,
 		WebPQuality:             85,
+		WallpaperWidth:          1920,
+		WallpaperHeight:         1080,
+		WallpaperPortraitAspect: 0.8,
 		BlacklistTags:           []string{"漫画", "講座", "描き方", "MMD", "3D", "3Dカスタム少女"},
 		APIRequestsPerSecond:    2,
 		Sources: []Source{
@@ -206,6 +218,17 @@ func (c *Config) Validate() error {
 	}
 	if c.WebPQuality <= 0 || c.WebPQuality > 100 {
 		c.WebPQuality = 85
+	}
+	if c.WallpaperPortrait {
+		if c.WallpaperWidth <= 0 {
+			c.WallpaperWidth = 1920
+		}
+		if c.WallpaperHeight <= 0 {
+			c.WallpaperHeight = 1080
+		}
+		if c.WallpaperPortraitAspect <= 0 || c.WallpaperPortraitAspect >= 1 {
+			c.WallpaperPortraitAspect = 0.8
+		}
 	}
 	if c.MaxSizeMB < 0 || c.MaxAgeDays < 0 {
 		return fmt.Errorf("max_size_mb and max_age_days must not be negative")

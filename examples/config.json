@@ -21,6 +21,10 @@
   "max_age_days": 0,
   "webp": true,
   "webp_quality": 85,
+  "wallpaper_portrait": false,
+  "wallpaper_width": 1920,
+  "wallpaper_height": 1080,
+  "wallpaper_portrait_aspect": 0.8,
   "blacklist_tags": ["漫画", "講座", "描き方", "MMD", "3D", "3Dカスタム少女"],
   "sources": [
     { "type": "bookmarks", "restrict": "public", "limit": 100 },

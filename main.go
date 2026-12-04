@@ -20,6 +20,7 @@ import (
 	"github.com/MaikoTan/randamu/internal/analyze"
 	"github.com/MaikoTan/randamu/internal/config"
 	"github.com/MaikoTan/randamu/internal/download"
+	"github.com/MaikoTan/randamu/internal/face"
 	"github.com/MaikoTan/randamu/internal/filter"
 	"github.com/MaikoTan/randamu/internal/pixiv"
 	"github.com/MaikoTan/randamu/internal/promo"
@@ -27,6 +28,7 @@ import (
 	"github.com/MaikoTan/randamu/internal/source"
 	"github.com/MaikoTan/randamu/internal/state"
 	"github.com/MaikoTan/randamu/internal/variation"
+	"github.com/MaikoTan/randamu/internal/wallpaper"
 )
 
 // version is injected at build time via ldflags.
@@ -177,6 +179,23 @@ func run() int {
 		ConvertWebP:   cfg.WebP,
 		WebPQuality:   cfg.WebPQuality,
 		EmbedMetadata: true,
+	}
+	// 竖图转壁纸：人脸检测器加载失败时降级为「不转换」，不影响下载。
+	// 变体合并开启时禁用壁纸转换——转换会把页面改成统一分辨率，
+	// 破坏合并对不同尺寸的检测。
+	if cfg.WallpaperPortrait && !(cfg.MergeVariations && !cfg.WebP) {
+		det, err := face.New()
+		if err != nil {
+			logger.Warn("face detector unavailable; wallpaper transform disabled", "error", err)
+		} else {
+			downloadOpts.Wallpaper = &wallpaper.Options{
+				Width:          cfg.WallpaperWidth,
+				Height:         cfg.WallpaperHeight,
+				PortraitAspect: cfg.WallpaperPortraitAspect,
+				Face:           det,
+				Log:            logger,
+			}
+		}
 	}
 	if cfg.SkipQR || cfg.SkipMosaic || cfg.SkipBlur || cfg.SkipPromoText {
 		analyzeOpts := analyze.Options{

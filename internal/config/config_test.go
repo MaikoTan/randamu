@@ -92,6 +92,27 @@ func TestPromoDefaults(t *testing.T) {
 	}
 }
 
+func TestWallpaperDefaults(t *testing.T) {
+	cfg := Default()
+	cfg.WallpaperPortrait = true
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("Validate: %v", err)
+	}
+	if cfg.WallpaperWidth != 1920 || cfg.WallpaperHeight != 1080 || cfg.WallpaperPortraitAspect != 0.8 {
+		t.Fatalf("wallpaper defaults wrong: %dx%d aspect=%v",
+			cfg.WallpaperWidth, cfg.WallpaperHeight, cfg.WallpaperPortraitAspect)
+	}
+	// 显式设 0 时恢复默认。
+	cfg.WallpaperWidth, cfg.WallpaperHeight, cfg.WallpaperPortraitAspect = 0, 0, 0
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("Validate: %v", err)
+	}
+	if cfg.WallpaperWidth != 1920 || cfg.WallpaperHeight != 1080 || cfg.WallpaperPortraitAspect != 0.8 {
+		t.Fatalf("zero values not restored: %dx%d aspect=%v",
+			cfg.WallpaperWidth, cfg.WallpaperHeight, cfg.WallpaperPortraitAspect)
+	}
+}
+
 func TestApplyEnv(t *testing.T) {
 	t.Setenv("RANDAMU_IMAGES_DIR", "/tmp/images")
 	t.Setenv("RANDAMU_STATE_DIR", "/tmp/state")
