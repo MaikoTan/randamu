@@ -98,6 +98,16 @@ jobs:
         with:
           path: ${{ env.LIBWEBP_CACHE_DIR }}
           key: libwebp-${{ env.LIBWEBP_VERSION }}-zig-${{ env.ZIG_VERSION }}-${{ matrix.goos }}-${{ env.LIBWEBP_CACHE_REV }}
+      # Windows 的 tesseract 安装包来自单个外部镜像，下载经常很慢甚至超时。
+      # 缓存解包、剪裁、strip 后的树：命中时完全跳过下载与 objdump。
+      - name: Cache tesseract bundles
+        if: matrix.goos == 'windows'
+        uses: actions/cache@v6
+        with:
+          path: |
+            /tmp/tesseract-w32
+            /tmp/tesseract-w64
+          key: tesseract-bundles-w32-5.3.0.20221222-w64-5.4.0.20240606-rev1
       - name: Build
         # 每个目标都先用 cmake 把 libwebp 编成静态库，再以 cgo 静态链接进
         # Go 二进制。产物是单个可执行文件，不依赖系统 libwebp，Linux 产物
@@ -124,22 +134,33 @@ jobs:
               w64) echo /tmp/tesseract-w64 ;;
             esac
           }
+          tesseract_ready() {
+            local d="$1"
+            [ -f "$d/tesseract.exe" ] && [ -f "$d/tessdata/eng.traineddata" ] &&
+              [ -f "$d/tessdata/configs/eng" ]
+          }
           if [ "$GOOS" = "windows" ]; then
             for spec in "w32 5.3.0.20221222 33d7824a440e1660b74dc55f10355b346a22fdbe430143f7f6885cfa3cfdf7e7" \
                         "w64 5.4.0.20240606 c885fff6998e0608ba4bb8ab51436e1c6775c2bafc2559a19b423e18678b60c9"; do
               read -r arch tessver hash <<< "$spec"
               installer="/tmp/tesseract-$arch.exe"
+              dir="$(tesseract_dir "$arch")"
+              if tesseract_ready "$dir"; then
+                echo "tesseract: cache hit for $arch"
+                continue
+              fi
               curl -fsSL -o "$installer" \
                 "https://digi.bib.uni-mannheim.de/tesseract/tesseract-ocr-$arch-setup-$tessver.exe"
               echo "$hash  $installer" | shasum -a 256 -c -
               # The installer is an NSIS archive; 7z extracts it without running it.
-              mkdir "/tmp/tesseract-$arch"
-              7z x -o"/tmp/tesseract-$arch" "$installer" > /dev/null
+              rm -rf "$dir"
+              mkdir "$dir"
+              7z x -o"$dir" "$installer" > /dev/null
               # Drop the ~160MB of unrelated tooling the installer carries and
               # keep only the DLLs tesseract.exe loads, directly or transitively.
-              python3 .github/scripts/prune_tesseract.py "/tmp/tesseract-$arch"
+              python3 .github/scripts/prune_tesseract.py "$dir"
               # Strip debug symbols: shrinks the bundle ~5x, imports untouched.
-              for f in "/tmp/tesseract-$arch/tesseract.exe" "/tmp/tesseract-$arch"/*.dll; do
+              for f in "$dir/tesseract.exe" "$dir"/*.dll; do
                 objcopy --strip-all "$f"
               done
             done
