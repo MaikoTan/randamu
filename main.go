@@ -294,7 +294,7 @@ func run() int {
 // 按内嵌元信息输出 JSON Lines。不会创建 HTTP 客户端或获取实例锁。
 func runManage(args []string) int {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: randamu manage list|search|stats|duplicates [options]")
+		fmt.Fprintln(os.Stderr, "usage: randamu manage list|search|stats|duplicates|delete [options]")
 		return 2
 	}
 	cmd := args[0]
@@ -302,8 +302,10 @@ func runManage(args []string) int {
 	case "list", "search":
 	case "stats", "duplicates":
 		return runManageStats(cmd, args[1:])
+	case "delete":
+		return runManageDelete(args[1:])
 	default:
-		fmt.Fprintf(os.Stderr, "manage: unknown subcommand %q (want list, search, stats or duplicates)\n", cmd)
+		fmt.Fprintf(os.Stderr, "manage: unknown subcommand %q (want list, search, stats, duplicates or delete)\n", cmd)
 		return 2
 	}
 	fs := flag.NewFlagSet("randamu manage "+cmd, flag.ContinueOnError)
@@ -325,24 +327,8 @@ func runManage(args []string) int {
 	if err := fs.Parse(args[1:]); err != nil {
 		return 2
 	}
-	dir := *imagesDir
-	if dir == "" {
-		cfgPath, _ := config.ResolvePath(*configFlag)
-		cfg, err := config.Load(cfgPath, false)
-		if err != nil {
-			fmt.Fprintln(os.Stderr, "manage:", err)
-			return 2
-		}
-		cfg.ApplyEnv()
-		dir = cfg.ImagesDir
-	}
-	if dir == "" {
-		fmt.Fprintln(os.Stderr, "manage: no images directory configured")
-		return 2
-	}
-	dir, err := filepath.Abs(dir)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "manage:", err)
+	dir, ok := manageImagesDir(*imagesDir, *configFlag)
+	if !ok {
 		return 2
 	}
 	query := manage.Query{
@@ -378,6 +364,105 @@ func runManage(args []string) int {
 	return 0
 }
 
+// runManageDelete 实现 `manage delete`：默认 dry-run，只有 --apply 才删除。
+// 仅处理带 randamu 元信息的图片；--duplicates 时按内容哈希删除重复副本，
+// 否则按与 search 相同的过滤条件删除命中的图片。
+func runManageDelete(args []string) int {
+	fs := flag.NewFlagSet("randamu manage delete", flag.ContinueOnError)
+	var (
+		configFlag = fs.String("config", "", "path to the config file")
+		imagesDir  = fs.String("images-dir", "", "image download directory")
+		duplicates = fs.Bool("duplicates", false, "delete byte-identical duplicates, keeping the oldest of each group")
+		apply      = fs.Bool("apply", false, "actually delete files (default: dry-run)")
+		source     = fs.String("source", "", "filter by source (substring, case-insensitive)")
+		id         = fs.Int64("id", 0, "filter by work id")
+		tag        = fs.String("tag", "", "filter by exact tag (case-insensitive)")
+		author     = fs.String("author", "", "filter by author (substring)")
+		title      = fs.String("title", "", "filter by title (substring)")
+		keyword    = fs.String("keyword", "", "search all text fields (substring)")
+	)
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	dir, ok := manageImagesDir(*imagesDir, *configFlag)
+	if !ok {
+		return 2
+	}
+	query := manage.Query{
+		Source: *source, ID: *id, Tag: *tag, Author: *author, Title: *title, Keyword: *keyword,
+	}
+	files, err := manage.Scan(dir, query)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 2
+	}
+	var plan manage.DeletePlan
+	if *duplicates {
+		st, err := manage.CollectStats(files, 1)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "manage:", err)
+			return 1
+		}
+		plan = manage.PlanDuplicateDeletes(st.Duplicates)
+	} else {
+		if query.Source == "" && query.ID == 0 && query.Tag == "" && query.Author == "" && query.Title == "" && query.Keyword == "" {
+			fmt.Fprintln(os.Stderr, "manage: delete without --duplicates needs at least one filter (use --help)")
+			return 2
+		}
+		plan = manage.PlanFilterDeletes(files)
+	}
+	if err := manage.CheckDeletePlan(plan, dir); err != nil {
+		fmt.Fprintln(os.Stderr, "manage:", err)
+		return 1
+	}
+	if !*apply {
+		fmt.Printf("dry-run: %d file(s) would be deleted\n", len(plan.Delete))
+		for _, p := range plan.Delete {
+			fmt.Println("delete", p)
+		}
+		for _, p := range plan.Keep {
+			fmt.Println("keep  ", p)
+		}
+		return 0
+	}
+	deleted, errs := manage.ApplyDeletes(plan)
+	for _, p := range deleted {
+		fmt.Println("deleted", p)
+	}
+	for _, err := range errs {
+		fmt.Fprintln(os.Stderr, "manage:", err)
+	}
+	if len(errs) > 0 {
+		return 1
+	}
+	return 0
+}
+
+// manageImagesDir 按 --images-dir > config 的优先级解析图片目录。
+func manageImagesDir(flagDir, configFlag string) (string, bool) {
+	dir := flagDir
+	if dir == "" {
+		cfgPath, _ := config.ResolvePath(configFlag)
+		cfg, err := config.Load(cfgPath, false)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "manage:", err)
+			return "", false
+		}
+		cfg.ApplyEnv()
+		dir = cfg.ImagesDir
+	}
+	if dir == "" {
+		fmt.Fprintln(os.Stderr, "manage: no images directory configured")
+		return "", false
+	}
+	dir, err := filepath.Abs(dir)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "manage:", err)
+		return "", false
+	}
+	return dir, true
+}
+
 // runManageStats 实现 stats / duplicates：只读汇总已下载图片，
 // 输出单个 JSON 对象/数组。目录解析逻辑与 runManage 保持一致。
 func runManageStats(cmd string, args []string) int {
@@ -389,24 +474,8 @@ func runManageStats(cmd string, args []string) int {
 		return 2
 	}
 	topTags := *topTagsPtr
-	dir := *imagesDir
-	if dir == "" {
-		cfgPath, _ := config.ResolvePath(*configFlag)
-		cfg, err := config.Load(cfgPath, false)
-		if err != nil {
-			fmt.Fprintln(os.Stderr, "manage:", err)
-			return 2
-		}
-		cfg.ApplyEnv()
-		dir = cfg.ImagesDir
-	}
-	if dir == "" {
-		fmt.Fprintln(os.Stderr, "manage: no images directory configured")
-		return 2
-	}
-	dir, err := filepath.Abs(dir)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "manage:", err)
+	dir, ok := manageImagesDir(*imagesDir, *configFlag)
+	if !ok {
 		return 2
 	}
 	files, err := manage.Scan(dir, manage.Query{})

@@ -327,6 +327,30 @@ byte-identical duplicate groups. `--top-tags 0` includes all tags.
 none); each group lists its SHA-256, size and file paths. Neither command
 modifies any files.
 
+### Deleting images
+
+`manage delete` removes images from the library. It only ever touches files
+with valid randamu metadata directly inside `images_dir` — the same set that
+`manage list` sees. **It is a dry-run by default**: add `--apply` to actually
+remove files.
+
+```bash
+# Preview deletions, then apply them.
+randamu manage delete --images-dir /path/to/images --source danbooru --tag "commentary"
+randamu manage delete --images-dir /path/to/images --source danbooru --tag "commentary" --apply
+
+# Remove byte-identical duplicates, keeping the oldest file of each group.
+randamu manage delete --images-dir /path/to/images --duplicates
+randamu manage delete --images-dir /path/to/images --duplicates --apply
+```
+
+Without `--duplicates`, at least one filter (`--source`, `--id`, `--tag`,
+`--author`, `--title`, `--keyword`) is required, so a bare
+`manage delete --apply` cannot wipe the directory. Duplicate mode compares
+file contents by SHA-256 and keeps the copy with the oldest modification
+time (ties broken by file name). Paths outside `images_dir`, directories and
+symlinks are always refused.
+
 ### Embedded source metadata
 
 Every stored file carries a compact `randamu:v1:{json}` payload identifying its
