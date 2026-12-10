@@ -313,6 +313,10 @@ func runManage(args []string) int {
 		author     = fs.String("author", "", "filter by author (substring)")
 		title      = fs.String("title", "", "filter by title (substring)")
 		keyword    = fs.String("keyword", "", "search all text fields (substring)")
+		sortBy     = fs.String("sort", "", "sort by: downloaded|id|name|title")
+		desc       = fs.Bool("desc", false, "descending order (default: newest first for downloaded, ascending otherwise)")
+		format     = fs.String("format", manage.FormatJSONL, "output format: jsonl|table")
+		count      = fs.Bool("count", false, "print only the number of matching images")
 	)
 	if err := fs.Parse(args[1:]); err != nil {
 		return 2
@@ -337,15 +341,33 @@ func runManage(args []string) int {
 		fmt.Fprintln(os.Stderr, "manage:", err)
 		return 2
 	}
-	files, err := manage.Scan(dir, manage.Query{
+	query := manage.Query{
 		Source: *source, ID: *id, Tag: *tag, Author: *author, Title: *title,
-		Keyword: *keyword, Limit: *limit,
-	})
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "manage:", err)
-		return 1
+		Keyword: *keyword, Sort: *sortBy, Limit: *limit,
 	}
-	if err := manage.WriteJSONLines(files, os.Stdout); err != nil {
+	if *desc {
+		v := true
+		query.Desc = &v
+	}
+	files, err := manage.Scan(dir, query)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 2
+	}
+	if *count {
+		fmt.Println(len(files))
+		return 0
+	}
+	switch *format {
+	case manage.FormatJSONL:
+		err = manage.WriteJSONLines(os.Stdout, files)
+	case manage.FormatTable:
+		err = manage.WriteTable(os.Stdout, files)
+	default:
+		fmt.Fprintf(os.Stderr, "manage: unknown format %q (want jsonl or table)\n", *format)
+		return 2
+	}
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "manage:", err)
 		return 1
 	}

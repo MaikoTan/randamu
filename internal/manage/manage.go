@@ -3,7 +3,8 @@ package manage
 
 import (
 	"encoding/json"
-	"errors"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -18,6 +19,16 @@ type File struct {
 	Info metadata.Info `json:"metadata"`
 }
 
+// Sort 字段与输出格式常量。
+const (
+	SortDownloaded = "downloaded"
+	SortID         = "id"
+	SortName       = "name"
+	SortTitle      = "title"
+	FormatJSONL    = "jsonl"
+	FormatTable    = "table"
+)
+
 // Query 过滤图片。空字段忽略匹配；Tag 与 Keyword 不区分大小写。
 type Query struct {
 	Source  string
@@ -26,12 +37,63 @@ type Query struct {
 	Author  string
 	Title   string
 	Keyword string
+	Sort    string // downloaded（默认）、id、name、title
+	Desc    *bool  // 非 nil 时 true 降序、false 升序；nil 用字段默认值
 	Limit   int
 }
 
+// Normalize 校验并补全排序参数；未知值返回错误。
+func (q *Query) Normalize() error {
+	if q.Sort == "" {
+		q.Sort = SortDownloaded
+	}
+	switch q.Sort {
+	case SortDownloaded, SortID, SortName, SortTitle:
+	default:
+		return fmt.Errorf("manage: unknown sort field %q", q.Sort)
+	}
+	return nil
+}
+
+// Descending 返回实际使用的降序标志：下载时间默认降序，其余字段默认升序。
+func (q Query) Descending() bool {
+	if q.Desc != nil {
+		return *q.Desc
+	}
+	return q.Sort == SortDownloaded
+}
+
+// Compare 按 sort 字段比较两个结果；desc 只反转主键，文件名始终升序。
+func Compare(a, b File, sortField string, desc bool) bool {
+	key := func(f File) string {
+		switch sortField {
+		case SortID:
+			// 补零便于按字符串比较数值；id 非负。
+			return fmt.Sprintf("%020d", f.Info.ID)
+		case SortName:
+			return f.Name
+		case SortTitle:
+			return f.Info.Title
+		default:
+			return f.Info.DownloadedAt
+		}
+	}
+	ak, bk := key(a), key(b)
+	if ak != bk {
+		if desc {
+			return ak > bk
+		}
+		return ak < bk
+	}
+	return a.Name < b.Name
+}
+
 // Scan 平铺扫描 dir，只收录能读出 randamu 元信息的 JPEG/PNG/WebP。
-// 子目录、.part 临时文件和无元信息的图片被忽略。结果按下载时间从新到旧排序。
+// 子目录、.part 临时文件和无元信息的图片被忽略。结果排序后返回。
 func Scan(dir string, q Query) ([]File, error) {
+	if err := q.Normalize(); err != nil {
+		return nil, err
+	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -55,10 +117,7 @@ func Scan(dir string, q Query) ([]File, error) {
 		}
 	}
 	sort.Slice(out, func(i, j int) bool {
-		if out[i].Info.DownloadedAt == out[j].Info.DownloadedAt {
-			return out[i].Name < out[j].Name
-		}
-		return out[i].Info.DownloadedAt > out[j].Info.DownloadedAt
+		return Compare(out[i], out[j], q.Sort, q.Descending())
 	})
 	if q.Limit > 0 && len(out) > q.Limit {
 		out = out[:q.Limit]
@@ -110,7 +169,7 @@ func keywordMatch(info metadata.Info, keyword string) bool {
 }
 
 // WriteJSONLines 把图片逐行写成 JSON，便于命令行与脚本消费。
-func WriteJSONLines(files []File, out *os.File) error {
+func WriteJSONLines(out io.Writer, files []File) error {
 	enc := json.NewEncoder(out)
 	for _, f := range files {
 		if err := enc.Encode(f); err != nil {
@@ -120,5 +179,26 @@ func WriteJSONLines(files []File, out *os.File) error {
 	return nil
 }
 
-// ErrNoImagesDir 是管理命令未找到图片目录时的错误。
-var ErrNoImagesDir = errors.New("manage: images_dir is empty")
+// WriteTable 输出适合人看的简明表格：文件名、作品 id、来源、作者、标题。
+func WriteTable(out io.Writer, files []File) error {
+	if _, err := fmt.Fprintf(out, "%-32s %-12s %-12s %-16s %s\n",
+		"FILE", "ID", "SOURCE", "AUTHOR", "TITLE"); err != nil {
+		return err
+	}
+	for _, f := range files {
+		if _, err := fmt.Fprintf(out, "%-32s %-12d %-12s %-16s %s\n",
+			truncate(f.Name, 32), f.Info.ID, truncate(f.Info.Source, 12),
+			truncate(f.Info.Author, 16), truncate(f.Info.Title, 40)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func truncate(s string, max int) string {
+	r := []rune(s)
+	if len(r) <= max {
+		return s
+	}
+	return string(r[:max-1]) + "…"
+}

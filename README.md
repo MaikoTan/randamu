@@ -308,6 +308,11 @@ Both subcommands accept `--config`, `--images-dir`, `--source` (substring),
 (all text fields) and `--limit`. `--images-dir` overrides the configured
 `images_dir`; when omitted, the config path is resolved as usual.
 
+`--sort downloaded|id|name|title` selects the ordering (default: newest
+download first; other fields ascending), `--desc` reverses it, `--format
+table` prints a compact human-readable table instead of JSON Lines, and
+`--count` prints only the number of matches.
+
 ### Embedded source metadata
 
 Every stored file carries a compact `randamu:v1:{json}` payload identifying its

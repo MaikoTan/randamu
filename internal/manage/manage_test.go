@@ -86,25 +86,54 @@ func TestScanSortAndFilter(t *testing.T) {
 
 func TestWriteJSONLines(t *testing.T) {
 	files := []File{{Name: "a.webp", Info: metadata.Info{Source: "pixiv", ID: 7, Title: "t"}}}
-	// 用临时文件验证编码内容。
-	p := filepath.Join(t.TempDir(), "out.jsonl")
-	f, err := os.Create(p)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := WriteJSONLines(files, f); err != nil {
-		t.Fatal(err)
-	}
-	f.Close()
-	data, err := os.ReadFile(p)
-	if err != nil {
+	var buf bytes.Buffer
+	if err := WriteJSONLines(&buf, files); err != nil {
 		t.Fatal(err)
 	}
 	var got File
-	if err := json.Unmarshal([]byte(strings.TrimSpace(string(data))), &got); err != nil {
+	if err := json.Unmarshal([]byte(strings.TrimSpace(buf.String())), &got); err != nil {
 		t.Fatal(err)
 	}
 	if got.Name != "a.webp" || got.Info.ID != 7 {
 		t.Fatalf("bad jsonl: %+v", got)
+	}
+}
+
+func TestSortAndTable(t *testing.T) {
+	dir := t.TempDir()
+	writeImage(t, dir, "b.webp", metadata.Info{Source: "pixiv", ID: 2, Title: "zeta", DownloadedAt: "2025-01-01T00:00:00Z"})
+	writeImage(t, dir, "a.webp", metadata.Info{Source: "pixiv", ID: 9, Title: "alpha", DownloadedAt: "2025-03-01T00:00:00Z"})
+	byID, err := Scan(dir, Query{Sort: SortID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(byID) != 2 || byID[0].Info.ID != 2 || byID[1].Info.ID != 9 {
+		t.Fatalf("sort by id: %+v", byID)
+	}
+	desc := true
+	byTitle, err := Scan(dir, Query{Sort: SortTitle, Desc: &desc})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if byTitle[0].Info.Title != "zeta" {
+		t.Fatalf("sort by title desc: %+v", byTitle)
+	}
+	byDownloaded, err := Scan(dir, Query{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if byDownloaded[0].Info.ID != 9 {
+		t.Fatalf("default sort: %+v", byDownloaded)
+	}
+	var buf bytes.Buffer
+	if err := WriteTable(&buf, byDownloaded); err != nil {
+		t.Fatal(err)
+	}
+	out := buf.String()
+	if !strings.Contains(out, "FILE") || !strings.Contains(out, "a.webp") || !strings.Contains(out, "alpha") {
+		t.Fatalf("table output: %s", out)
+	}
+	if _, err := Scan(dir, Query{Sort: "nope"}); err == nil {
+		t.Fatal("unknown sort field must fail")
 	}
 }
