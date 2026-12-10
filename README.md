@@ -313,6 +313,20 @@ download first; other fields ascending), `--desc` reverses it, `--format
 table` prints a compact human-readable table instead of JSON Lines, and
 `--count` prints only the number of matches.
 
+Two more read-only commands summarise the same library:
+
+```bash
+randamu manage stats --images-dir /path/to/images --top-tags 20
+randamu manage duplicates --images-dir /path/to/images
+```
+
+`stats` prints one JSON object with the image count, breakdowns by source and
+author, the most common tags, the oldest/newest download times and any
+byte-identical duplicate groups. `--top-tags 0` includes all tags.
+`duplicates` prints just those groups as a JSON array (empty when there are
+none); each group lists its SHA-256, size and file paths. Neither command
+modifies any files.
+
 ### Embedded source metadata
 
 Every stored file carries a compact `randamu:v1:{json}` payload identifying its

@@ -99,6 +99,49 @@ func TestWriteJSONLines(t *testing.T) {
 	}
 }
 
+func TestStatsAndDuplicates(t *testing.T) {
+	dir := t.TempDir()
+	writeImage(t, dir, "a.webp", metadata.Info{Source: "pixiv", Author: "A", Tags: []string{"x", "y"}, DownloadedAt: "2025-01-01T00:00:00Z"})
+	writeImage(t, dir, "b.webp", metadata.Info{Source: "pixiv", Author: "B", Tags: []string{"x"}, DownloadedAt: "2025-03-01T00:00:00Z"})
+	// 内容完全相同的副本：元信息由 writeImage 写入，需直接复制文件字节。
+	data, err := os.ReadFile(filepath.Join(dir, "a.webp"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeImage(t, dir, "c.webp", metadata.Info{Source: "pixiv", Author: "A", Tags: []string{"x"}, DownloadedAt: "2025-02-01T00:00:00Z"})
+	if err := os.WriteFile(filepath.Join(dir, "c.webp"), data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	files, err := Scan(dir, Query{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := CollectStats(files, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Total != 3 || st.BySource["pixiv"] != 3 || st.ByAuthor["A"] != 2 {
+		t.Fatalf("stats: %+v", st)
+	}
+	if st.Oldest != "2025-01-01T00:00:00Z" || st.Newest != "2025-03-01T00:00:00Z" {
+		t.Fatalf("time range: %+v", st)
+	}
+	if len(st.TopTags) < 2 || st.TopTags[0].Tag != "x" || st.TopTags[0].Count != 3 {
+		t.Fatalf("top tags: %+v", st.TopTags)
+	}
+	if len(st.Duplicates) != 1 || len(st.Duplicates[0].Files) != 2 ||
+		st.Duplicates[0].Files[0] != filepath.Join(dir, "a.webp") {
+		t.Fatalf("duplicates: %+v", st.Duplicates)
+	}
+	limited, err := CollectStats(files, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(limited.TopTags) != 1 {
+		t.Fatalf("top-tags limit: %+v", limited.TopTags)
+	}
+}
+
 func TestSortAndTable(t *testing.T) {
 	dir := t.TempDir()
 	writeImage(t, dir, "b.webp", metadata.Info{Source: "pixiv", ID: 2, Title: "zeta", DownloadedAt: "2025-01-01T00:00:00Z"})

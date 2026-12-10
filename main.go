@@ -294,12 +294,16 @@ func run() int {
 // 按内嵌元信息输出 JSON Lines。不会创建 HTTP 客户端或获取实例锁。
 func runManage(args []string) int {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: randamu manage list|search [options]")
+		fmt.Fprintln(os.Stderr, "usage: randamu manage list|search|stats|duplicates [options]")
 		return 2
 	}
 	cmd := args[0]
-	if cmd != "list" && cmd != "search" {
-		fmt.Fprintf(os.Stderr, "manage: unknown subcommand %q (want list or search)\n", cmd)
+	switch cmd {
+	case "list", "search":
+	case "stats", "duplicates":
+		return runManageStats(cmd, args[1:])
+	default:
+		fmt.Fprintf(os.Stderr, "manage: unknown subcommand %q (want list, search, stats or duplicates)\n", cmd)
 		return 2
 	}
 	fs := flag.NewFlagSet("randamu manage "+cmd, flag.ContinueOnError)
@@ -368,6 +372,58 @@ func runManage(args []string) int {
 		return 2
 	}
 	if err != nil {
+		fmt.Fprintln(os.Stderr, "manage:", err)
+		return 1
+	}
+	return 0
+}
+
+// runManageStats 实现 stats / duplicates：只读汇总已下载图片，
+// 输出单个 JSON 对象/数组。目录解析逻辑与 runManage 保持一致。
+func runManageStats(cmd string, args []string) int {
+	fs := flag.NewFlagSet("randamu manage "+cmd, flag.ContinueOnError)
+	configFlag := fs.String("config", "", "path to the config file")
+	imagesDir := fs.String("images-dir", "", "image download directory")
+	topTagsPtr := fs.Int("top-tags", 20, "number of top tags to include in stats (0 for all)")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	topTags := *topTagsPtr
+	dir := *imagesDir
+	if dir == "" {
+		cfgPath, _ := config.ResolvePath(*configFlag)
+		cfg, err := config.Load(cfgPath, false)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "manage:", err)
+			return 2
+		}
+		cfg.ApplyEnv()
+		dir = cfg.ImagesDir
+	}
+	if dir == "" {
+		fmt.Fprintln(os.Stderr, "manage: no images directory configured")
+		return 2
+	}
+	dir, err := filepath.Abs(dir)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "manage:", err)
+		return 2
+	}
+	files, err := manage.Scan(dir, manage.Query{})
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 2
+	}
+	st, err := manage.CollectStats(files, topTags)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "manage:", err)
+		return 1
+	}
+	var out any = st
+	if cmd == "duplicates" {
+		out = st.Duplicates
+	}
+	if err := manage.WriteJSON(os.Stdout, out); err != nil {
 		fmt.Fprintln(os.Stderr, "manage:", err)
 		return 1
 	}

@@ -2,6 +2,8 @@
 package manage
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -13,9 +15,10 @@ import (
 	"github.com/MaikoTan/randamu/internal/metadata"
 )
 
-// File 是一张可管理的图片：文件名与内嵌的来源信息。
+// File 是一张可管理的图片：文件名、路径与内嵌的来源信息。
 type File struct {
 	Name string        `json:"name"`
+	Path string        `json:"-"`
 	Info metadata.Info `json:"metadata"`
 }
 
@@ -113,7 +116,7 @@ func Scan(dir string, q Query) ([]File, error) {
 			continue
 		}
 		if match(info, q) {
-			out = append(out, File{Name: e.Name(), Info: info})
+			out = append(out, File{Name: e.Name(), Path: path, Info: info})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool {
@@ -177,6 +180,98 @@ func WriteJSONLines(out io.Writer, files []File) error {
 		}
 	}
 	return nil
+}
+
+// DuplicateGroup 是一组内容相同（字节完全一致）的图片。
+type DuplicateGroup struct {
+	SHA256 string   `json:"sha256"`
+	Size   int64    `json:"size"`
+	Files  []string `json:"files"`
+}
+
+// Stats 是对已扫描图片的汇总统计。
+type Stats struct {
+	Total      int              `json:"total"`
+	BySource   map[string]int   `json:"by_source"`
+	ByAuthor   map[string]int   `json:"by_author"`
+	TopTags    []TagCount       `json:"top_tags"`
+	Oldest     string           `json:"oldest"`
+	Newest     string           `json:"newest"`
+	Duplicates []DuplicateGroup `json:"duplicates"`
+}
+
+// TagCount 是标签及其出现次数。
+type TagCount struct {
+	Tag   string `json:"tag"`
+	Count int    `json:"count"`
+}
+
+// CollectStats 从 files 汇总统计信息；count>0 时只返回出现次数最多的前 count 个标签。
+// 查重通过 SHA-256 比较文件字节内容，完全相同的分为一组（按文件名排序）。
+func CollectStats(files []File, topTags int) (Stats, error) {
+	st := Stats{
+		BySource:   make(map[string]int),
+		ByAuthor:   make(map[string]int),
+		Duplicates: []DuplicateGroup{},
+	}
+	tags := make(map[string]int)
+	byHash := make(map[string][]string)
+	sizes := make(map[string]int64)
+	for _, f := range files {
+		st.Total++
+		st.BySource[f.Info.Source]++
+		if f.Info.Author != "" {
+			st.ByAuthor[f.Info.Author]++
+		}
+		for _, t := range f.Info.Tags {
+			tags[t]++
+		}
+		if f.Info.DownloadedAt != "" {
+			if st.Oldest == "" || f.Info.DownloadedAt < st.Oldest {
+				st.Oldest = f.Info.DownloadedAt
+			}
+			if st.Newest == "" || f.Info.DownloadedAt > st.Newest {
+				st.Newest = f.Info.DownloadedAt
+			}
+		}
+		// 查重需要重新读文件：File 只保存元信息，没有内容哈希。
+		data, err := os.ReadFile(f.Path)
+		if err != nil {
+			return Stats{}, err
+		}
+		h := sha256.Sum256(data)
+		key := hex.EncodeToString(h[:])
+		byHash[key] = append(byHash[key], f.Path)
+		sizes[key] = int64(len(data))
+	}
+	for tag, n := range tags {
+		st.TopTags = append(st.TopTags, TagCount{Tag: tag, Count: n})
+	}
+	sort.Slice(st.TopTags, func(i, j int) bool {
+		if st.TopTags[i].Count != st.TopTags[j].Count {
+			return st.TopTags[i].Count > st.TopTags[j].Count
+		}
+		return st.TopTags[i].Tag < st.TopTags[j].Tag
+	})
+	if topTags > 0 && len(st.TopTags) > topTags {
+		st.TopTags = st.TopTags[:topTags]
+	}
+	for h, paths := range byHash {
+		if len(paths) < 2 {
+			continue
+		}
+		sort.Strings(paths)
+		st.Duplicates = append(st.Duplicates, DuplicateGroup{SHA256: h, Size: sizes[h], Files: paths})
+	}
+	sort.Slice(st.Duplicates, func(i, j int) bool {
+		return st.Duplicates[i].SHA256 < st.Duplicates[j].SHA256
+	})
+	return st, nil
+}
+
+// WriteJSON 把任意值编码成单行 JSON 输出。
+func WriteJSON(out io.Writer, v any) error {
+	return json.NewEncoder(out).Encode(v)
 }
 
 // WriteTable 输出适合人看的简明表格：文件名、作品 id、来源、作者、标题。
