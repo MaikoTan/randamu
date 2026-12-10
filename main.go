@@ -22,6 +22,7 @@ import (
 	"github.com/MaikoTan/randamu/internal/download"
 	"github.com/MaikoTan/randamu/internal/face"
 	"github.com/MaikoTan/randamu/internal/filter"
+	"github.com/MaikoTan/randamu/internal/manage"
 	"github.com/MaikoTan/randamu/internal/pixiv"
 	"github.com/MaikoTan/randamu/internal/promo"
 	"github.com/MaikoTan/randamu/internal/retention"
@@ -39,6 +40,10 @@ func main() {
 }
 
 func run() int {
+	// manage 子命令只读扫描已下载图片，不触碰网络与下载状态。
+	if len(os.Args) > 1 && os.Args[1] == "manage" {
+		return runManage(os.Args[2:])
+	}
 	fs := flag.NewFlagSet("randamu", flag.ContinueOnError)
 	var (
 		configFlag  = fs.String("config", "", "path to the config file")
@@ -282,6 +287,68 @@ func run() int {
 		return 4
 	}
 	logger.Info("done")
+	return 0
+}
+
+// runManage 实现 `randamu manage list|search`：只读扫描图片目录，
+// 按内嵌元信息输出 JSON Lines。不会创建 HTTP 客户端或获取实例锁。
+func runManage(args []string) int {
+	if len(args) == 0 {
+		fmt.Fprintln(os.Stderr, "usage: randamu manage list|search [options]")
+		return 2
+	}
+	cmd := args[0]
+	if cmd != "list" && cmd != "search" {
+		fmt.Fprintf(os.Stderr, "manage: unknown subcommand %q (want list or search)\n", cmd)
+		return 2
+	}
+	fs := flag.NewFlagSet("randamu manage "+cmd, flag.ContinueOnError)
+	var (
+		configFlag = fs.String("config", "", "path to the config file")
+		imagesDir  = fs.String("images-dir", "", "image download directory")
+		limit      = fs.Int("limit", 0, "maximum number of images to show")
+		source     = fs.String("source", "", "filter by source (substring, case-insensitive)")
+		id         = fs.Int64("id", 0, "filter by work id")
+		tag        = fs.String("tag", "", "filter by exact tag (case-insensitive)")
+		author     = fs.String("author", "", "filter by author (substring)")
+		title      = fs.String("title", "", "filter by title (substring)")
+		keyword    = fs.String("keyword", "", "search all text fields (substring)")
+	)
+	if err := fs.Parse(args[1:]); err != nil {
+		return 2
+	}
+	dir := *imagesDir
+	if dir == "" {
+		cfgPath, _ := config.ResolvePath(*configFlag)
+		cfg, err := config.Load(cfgPath, false)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "manage:", err)
+			return 2
+		}
+		cfg.ApplyEnv()
+		dir = cfg.ImagesDir
+	}
+	if dir == "" {
+		fmt.Fprintln(os.Stderr, "manage: no images directory configured")
+		return 2
+	}
+	dir, err := filepath.Abs(dir)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "manage:", err)
+		return 2
+	}
+	files, err := manage.Scan(dir, manage.Query{
+		Source: *source, ID: *id, Tag: *tag, Author: *author, Title: *title,
+		Keyword: *keyword, Limit: *limit,
+	})
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "manage:", err)
+		return 1
+	}
+	if err := manage.WriteJSONLines(files, os.Stdout); err != nil {
+		fmt.Fprintln(os.Stderr, "manage:", err)
+		return 1
+	}
 	return 0
 }
 

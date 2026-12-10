@@ -289,6 +289,25 @@ merging is skipped when `webp` is on, and content analysis runs on the original
 download before conversion. Disable WebP (`webp: false` or `--webp off`) if you
 need APNG variation merging.
 
+### Image management
+
+`randamu manage` reads the metadata embedded in downloaded images without
+touching the network or the download state. It works with JPEG, PNG and WebP;
+images without randamu metadata, GIFs, `.part` files and subdirectories are
+ignored. Results are printed as JSON Lines (one image per line), sorted by
+download time, newest first:
+
+```bash
+randamu manage list --images-dir /path/to/images --limit 20
+randamu manage search --images-dir /path/to/images --tag "銀狼" --author HASOM
+randamu manage search --images-dir /path/to/images --keyword honkai
+```
+
+Both subcommands accept `--config`, `--images-dir`, `--source` (substring),
+`--id`, `--tag` (exact, case-insensitive), `--author`, `--title`, `--keyword`
+(all text fields) and `--limit`. `--images-dir` overrides the configured
+`images_dir`; when omitted, the config path is resolved as usual.
+
 ### Embedded source metadata
 
 Every stored file carries a compact `randamu:v1:{json}` payload identifying its
