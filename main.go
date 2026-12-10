@@ -294,7 +294,7 @@ func run() int {
 // 按内嵌元信息输出 JSON Lines。不会创建 HTTP 客户端或获取实例锁。
 func runManage(args []string) int {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: randamu manage list|search|stats|duplicates|delete [options]")
+		fmt.Fprintln(os.Stderr, "usage: randamu manage list|search|stats|duplicates|delete|verify [options]")
 		return 2
 	}
 	cmd := args[0]
@@ -304,8 +304,10 @@ func runManage(args []string) int {
 		return runManageStats(cmd, args[1:])
 	case "delete":
 		return runManageDelete(args[1:])
+	case "verify":
+		return runManageVerify(args[1:])
 	default:
-		fmt.Fprintf(os.Stderr, "manage: unknown subcommand %q (want list, search, stats, duplicates or delete)\n", cmd)
+		fmt.Fprintf(os.Stderr, "manage: unknown subcommand %q (want list, search, stats, duplicates, delete or verify)\n", cmd)
 		return 2
 	}
 	fs := flag.NewFlagSet("randamu manage "+cmd, flag.ContinueOnError)
@@ -461,6 +463,37 @@ func manageImagesDir(flagDir, configFlag string) (string, bool) {
 		return "", false
 	}
 	return dir, true
+}
+
+// runManageVerify 实现 `manage verify`：只读完整性检查，输出人读摘要。
+func runManageVerify(args []string) int {
+	fs := flag.NewFlagSet("randamu manage verify", flag.ContinueOnError)
+	var (
+		configFlag = fs.String("config", "", "path to the config file")
+		imagesDir  = fs.String("images-dir", "", "image download directory")
+		jsonOut    = fs.Bool("json", false, "output the full report as JSON instead of a summary")
+	)
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	dir, ok := manageImagesDir(*imagesDir, *configFlag)
+	if !ok {
+		return 2
+	}
+	rep, err := manage.Verify(dir, time.Now())
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "manage:", err)
+		return 1
+	}
+	if *jsonOut {
+		if err := manage.WriteJSON(os.Stdout, rep); err != nil {
+			fmt.Fprintln(os.Stderr, "manage:", err)
+			return 1
+		}
+	} else {
+		fmt.Print(rep.Format())
+	}
+	return 0
 }
 
 // runManageStats 实现 stats / duplicates：只读汇总已下载图片，

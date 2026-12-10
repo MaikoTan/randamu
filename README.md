@@ -351,6 +351,23 @@ file contents by SHA-256 and keeps the copy with the oldest modification
 time (ties broken by file name). Paths outside `images_dir`, directories and
 symlinks are always refused.
 
+### Verifying the library
+
+`manage verify` is a read-only integrity check of `images_dir`. It decodes
+every image to catch corrupted files, detects images without randamu
+metadata, orphaned `.part` files older than 24 hours, and byte-identical
+duplicates, and prints a summary:
+
+```bash
+randamu manage verify --images-dir /path/to/images
+randamu manage verify --images-dir /path/to/images --json
+```
+
+`--json` prints the full machine-readable report. Because verify decodes
+every file, it takes noticeably longer than `list` or `stats` on a large
+library. GIFs (animated, no metadata by design) and non-image files are
+expected and not reported.
+
 ### Embedded source metadata
 
 Every stored file carries a compact `randamu:v1:{json}` payload identifying its

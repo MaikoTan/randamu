@@ -2,8 +2,6 @@
 package manage
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -239,10 +237,9 @@ func CollectStats(files []File, topTags int) (Stats, error) {
 		if err != nil {
 			return Stats{}, err
 		}
-		h := sha256.Sum256(data)
-		key := hex.EncodeToString(h[:])
-		byHash[key] = append(byHash[key], f.Path)
-		sizes[key] = int64(len(data))
+		h := sha256Hex(data)
+		byHash[h] = append(byHash[h], f.Path)
+		sizes[h] = int64(len(data))
 	}
 	for tag, n := range tags {
 		st.TopTags = append(st.TopTags, TagCount{Tag: tag, Count: n})
