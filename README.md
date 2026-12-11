@@ -327,6 +327,26 @@ byte-identical duplicate groups. `--top-tags 0` includes all tags.
 none); each group lists its SHA-256, size and file paths. Neither command
 modifies any files.
 
+### Exporting the library
+
+`manage export` writes the scanned images as a manifest. It accepts the same
+filters and sorting flags as `list`/`search`, so `search` can be used to preview
+a subset and `export` can save exactly that subset.
+
+```bash
+# CSV to stdout (default); -o writes a file instead.
+randamu manage export --images-dir /path/to/images -o library.csv
+randamu manage export --images-dir /path/to/images --source pixiv --sort id -o pixiv.csv
+
+# JSON Lines or a single JSON array.
+randamu manage export --images-dir /path/to/images --format jsonl -o library.jsonl
+randamu manage export --images-dir /path/to/images --format json -o library.json
+```
+
+CSV columns are `name,source,id,page,title,author,tags,url,downloaded_at`;
+tags are joined with `;`. Add `--bom` when opening the CSV in Excel on Windows.
+The command only reads images and writes the requested output file.
+
 ### Repairing legacy metadata
 
 Older downloads predate embedded metadata. `manage repair` fills in what can be

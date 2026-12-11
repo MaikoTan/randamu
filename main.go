@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -294,7 +295,7 @@ func run() int {
 // 按内嵌元信息输出 JSON Lines。不会创建 HTTP 客户端或获取实例锁。
 func runManage(args []string) int {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: randamu manage list|search|stats|duplicates|delete|verify|repair [options]")
+		fmt.Fprintln(os.Stderr, "usage: randamu manage list|search|stats|duplicates|delete|verify|repair|export [options]")
 		return 2
 	}
 	cmd := args[0]
@@ -308,8 +309,10 @@ func runManage(args []string) int {
 		return runManageVerify(args[1:])
 	case "repair":
 		return runManageRepair(args[1:])
+	case "export":
+		return runManageExport(args[1:])
 	default:
-		fmt.Fprintf(os.Stderr, "manage: unknown subcommand %q (want list, search, stats, duplicates, delete, verify or repair)\n", cmd)
+		fmt.Fprintf(os.Stderr, "manage: unknown subcommand %q (want list, search, stats, duplicates, delete, verify, repair or export)\n", cmd)
 		return 2
 	}
 	fs := flag.NewFlagSet("randamu manage "+cmd, flag.ContinueOnError)
@@ -360,6 +363,89 @@ func runManage(args []string) int {
 	default:
 		fmt.Fprintf(os.Stderr, "manage: unknown format %q (want jsonl or table)\n", *format)
 		return 2
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "manage:", err)
+		return 1
+	}
+	return 0
+}
+
+// runManageExport 实现 `manage export`：把扫描到的图片清单导出为
+// CSV（默认）、JSON Lines 或 JSON 数组。过滤与排序参数与 list/search 相同。
+func runManageExport(args []string) int {
+	fs := flag.NewFlagSet("randamu manage export", flag.ContinueOnError)
+	var (
+		configFlag = fs.String("config", "", "path to the config file")
+		imagesDir  = fs.String("images-dir", "", "image download directory")
+		format     = fs.String("format", "csv", "output format: csv|jsonl|json")
+		output     = fs.String("output", "", "write to this file instead of stdout (use - for stdout)")
+		bom        = fs.Bool("bom", false, "prefix CSV with a UTF-8 BOM (for Excel)")
+		source     = fs.String("source", "", "filter by source (substring, case-insensitive)")
+		id         = fs.Int64("id", 0, "filter by work id")
+		tag        = fs.String("tag", "", "filter by exact tag (case-insensitive)")
+		author     = fs.String("author", "", "filter by author (substring)")
+		title      = fs.String("title", "", "filter by title (substring)")
+		keyword    = fs.String("keyword", "", "search all text fields (substring)")
+		sortBy     = fs.String("sort", "", "sort by: downloaded|id|name|title")
+		desc       = fs.Bool("desc", false, "descending order (default: newest first for downloaded, ascending otherwise)")
+		limit      = fs.Int("limit", 0, "maximum number of images to export")
+	)
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	formatName := strings.ToLower(*format)
+	switch formatName {
+	case "csv", "jsonl", "json":
+	default:
+		fmt.Fprintf(os.Stderr, "manage: unknown format %q (want csv, jsonl or json)\n", *format)
+		return 2
+	}
+	if *bom && formatName != "csv" {
+		fmt.Fprintln(os.Stderr, "manage: --bom only applies to csv")
+		return 2
+	}
+	dir, ok := manageImagesDir(*imagesDir, *configFlag)
+	if !ok {
+		return 2
+	}
+	query := manage.Query{
+		Source: *source, ID: *id, Tag: *tag, Author: *author, Title: *title,
+		Keyword: *keyword, Sort: *sortBy, Limit: *limit,
+	}
+	if *desc {
+		v := true
+		query.Desc = &v
+	}
+	files, err := manage.Scan(dir, query)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 2
+	}
+
+	var out io.Writer = os.Stdout
+	if *output != "" && *output != "-" {
+		f, err := os.Create(*output)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "manage:", err)
+			return 1
+		}
+		defer f.Close()
+		out = f
+	}
+	if *bom {
+		if _, err := out.Write([]byte{0xEF, 0xBB, 0xBF}); err != nil {
+			fmt.Fprintln(os.Stderr, "manage:", err)
+			return 1
+		}
+	}
+	switch formatName {
+	case "csv":
+		err = manage.WriteCSV(out, files)
+	case "jsonl":
+		err = manage.WriteJSONLines(out, files)
+	case "json":
+		err = manage.WriteJSON(out, files)
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "manage:", err)
