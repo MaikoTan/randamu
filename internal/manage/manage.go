@@ -1,4 +1,5 @@
-// Package manage 只读扫描已下载的图片，按内嵌元信息列出或搜索图片。
+// Package manage 实现 manage 子命令：list/search/stats/duplicates 只读，
+// delete/repair 修改前默认先给出预览。
 package manage
 
 import (

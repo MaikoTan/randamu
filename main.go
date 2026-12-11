@@ -294,7 +294,7 @@ func run() int {
 // 按内嵌元信息输出 JSON Lines。不会创建 HTTP 客户端或获取实例锁。
 func runManage(args []string) int {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: randamu manage list|search|stats|duplicates|delete|verify [options]")
+		fmt.Fprintln(os.Stderr, "usage: randamu manage list|search|stats|duplicates|delete|verify|repair [options]")
 		return 2
 	}
 	cmd := args[0]
@@ -306,8 +306,10 @@ func runManage(args []string) int {
 		return runManageDelete(args[1:])
 	case "verify":
 		return runManageVerify(args[1:])
+	case "repair":
+		return runManageRepair(args[1:])
 	default:
-		fmt.Fprintf(os.Stderr, "manage: unknown subcommand %q (want list, search, stats, duplicates, delete or verify)\n", cmd)
+		fmt.Fprintf(os.Stderr, "manage: unknown subcommand %q (want list, search, stats, duplicates, delete, verify or repair)\n", cmd)
 		return 2
 	}
 	fs := flag.NewFlagSet("randamu manage "+cmd, flag.ContinueOnError)
@@ -492,6 +494,47 @@ func runManageVerify(args []string) int {
 		}
 	} else {
 		fmt.Print(rep.Format())
+	}
+	return 0
+}
+
+// runManageRepair 实现 `manage repair`：为没有元信息的历史图片回填
+// 能从文件名恢复的字段（来源、作品 ID、页序号、下载时间近似值）。
+// 默认 dry-run，只有 --apply 才写文件。
+func runManageRepair(args []string) int {
+	fs := flag.NewFlagSet("randamu manage repair", flag.ContinueOnError)
+	var (
+		configFlag = fs.String("config", "", "path to the config file")
+		imagesDir  = fs.String("images-dir", "", "image download directory")
+		apply      = fs.Bool("apply", false, "actually write metadata (default: dry-run)")
+		jsonOut    = fs.Bool("json", false, "output the full report as JSON")
+		showPlan   = fs.Int("show-plan", 10, "number of planned files to show in the summary (0 for all)")
+	)
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	dir, ok := manageImagesDir(*imagesDir, *configFlag)
+	if !ok {
+		return 2
+	}
+	rep, err := manage.PlanRepair(dir)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "manage:", err)
+		return 1
+	}
+	if *apply {
+		manage.ApplyRepair(&rep)
+	}
+	if *jsonOut {
+		if err := manage.WriteJSON(os.Stdout, rep); err != nil {
+			fmt.Fprintln(os.Stderr, "manage:", err)
+			return 1
+		}
+	} else {
+		fmt.Print(rep.Format(*showPlan))
+	}
+	if rep.Errors > 0 {
+		return 1
 	}
 	return 0
 }

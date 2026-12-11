@@ -327,6 +327,29 @@ byte-identical duplicate groups. `--top-tags 0` includes all tags.
 none); each group lists its SHA-256, size and file paths. Neither command
 modifies any files.
 
+### Repairing legacy metadata
+
+Older downloads predate embedded metadata. `manage repair` fills in what can be
+recovered from the file name — source (`pixiv`), work ID, page index and the
+file's modification time as an approximate download time. Titles, authors,
+tags and original URLs are **not** invented; files that already have valid
+metadata are left untouched. It works on JPEG, PNG and WebP in `images_dir`
+only, never in subdirectories.
+
+```bash
+# Preview the plan (no files are changed).
+randamu manage repair --images-dir /path/to/images
+
+# Write the metadata for every planned file.
+randamu manage repair --images-dir /path/to/images --apply
+```
+
+Like `delete`, this is dry-run by default. `--json` prints the full report;
+`--show-plan N` controls how many planned files the text summary lists (`0`
+for all). A file with a corrupt metadata payload is reported as unrecognized
+and never overwritten. Each file's modification time is preserved when the
+metadata is written, so repeated runs are idempotent.
+
 ### Deleting images
 
 `manage delete` removes images from the library. It only ever touches files
